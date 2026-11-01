@@ -57,15 +57,14 @@
         </div>
       </div>
       <div class="sheet-backdrop" id="sheet-backdrop" hidden></div>
-      <aside class="rail" id="rail" aria-label="Odds, coach and count">
-        <div class="sheet-head"><b>Odds, coach and count</b><button class="btn" id="sheet-close">Close</button></div>
-        <div class="panel" id="odds-panel"></div>
-        <div class="panel" id="coach-panel"></div>
-        <div class="panel" id="count-panel"></div>
-        <div class="panel">
-          <h2>Table log</h2>
+      <aside class="rail" id="rail" aria-label="The read: odds, coach and count">
+        <div class="sheet-head"><b>The read</b><button class="btn" id="sheet-close">Close</button></div>
+        <section class="panel read" id="read" aria-live="polite"></section>
+        <section class="panel quiet" id="count-panel"></section>
+        <details class="panel quiet log-panel">
+          <summary>Table log</summary>
           <div class="log" id="log"></div>
-        </div>
+        </details>
       </aside>
     </div>
   </section>

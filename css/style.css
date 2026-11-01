@@ -561,3 +561,105 @@ table.strat td.small { font-weight: 400; font-size: .7rem; color: var(--muted); 
   .other { flex: none; }
   .seats { margin-top: 6px; margin-bottom: auto; }
 }
+
+/* ---------- The read ----------
+   One rule runs through the table view: brass marks the coach's pick, wherever it shows
+   (the verdict, the ring on the button, the dot in the ladder). Green and red mean money
+   won or lost on average. Everything else stays quiet ink. */
+.panel h2 { font-size: .86rem; letter-spacing: 0; text-transform: none; font-weight: 600; color: var(--muted); }
+.panel.quiet { padding: 12px 14px; }
+.read { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
+.read > * { margin: 0; }
+.read-head {
+  font-family: var(--font-display); font-size: 1.2rem; line-height: 1.25; font-weight: 500; color: var(--ink);
+  margin: 0; text-wrap: balance;
+}
+.read .read-head { font-size: 1.2rem; letter-spacing: 0; text-transform: none; color: var(--ink); font-weight: 500; margin: 0; }
+.read-note { color: var(--muted); font-size: .88rem; }
+.read-note b { color: var(--ink); }
+
+.verdict { display: flex; flex-direction: column; gap: 4px; padding-left: 12px; border-left: 3px solid var(--accent); }
+.v-move { font-family: var(--font-display); font-weight: 700; font-size: clamp(2rem, 3vw, 2.5rem); line-height: 1; color: var(--accent); }
+.v-why { font-size: .92rem; line-height: 1.45; }
+.verdict.won { border-color: var(--good); }
+.verdict.won .v-move { color: var(--good); }
+.verdict.lost { border-color: var(--bad); }
+.verdict.lost .v-move { color: var(--bad); }
+.verdict:not(.won):not(.lost) .v-move:only-child { color: var(--ink); }
+
+/* Moves ranked best first. The bar grows right for a gain, left for a loss. */
+.ladder { display: flex; flex-direction: column; gap: 2px; }
+.rung {
+  display: grid; grid-template-columns: 6.2em minmax(40px, 1fr) 4.4em 5.2em; gap: 10px; align-items: center;
+  font-size: .9rem; padding: 5px 8px; border-radius: 6px; color: var(--muted);
+}
+.rung.best { color: var(--ink); background: color-mix(in oklab, var(--line) 45%, transparent); font-weight: 600; }
+.rung .r-name { display: flex; align-items: center; gap: 6px; }
+.rung.pick .r-name::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+.rung .ev-track { height: 8px; }
+.r-ev, .r-money { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.r-money { font-size: .82rem; }
+.r-ev.pos, .r-money.pos { color: var(--good); }
+.r-ev.neg, .r-money.neg { color: var(--bad); }
+.rung:not(.best) .r-ev, .rung:not(.best) .r-money { opacity: .8; }
+
+/* Three facts side by side: the number first, what it means under it. */
+.facts-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 8px; }
+.fact { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; background: color-mix(in oklab, var(--line) 30%, transparent); }
+.fact b { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 1.15rem; line-height: 1.2; }
+.fact span { font-size: .76rem; line-height: 1.3; color: var(--muted); }
+
+details.more summary, .log-panel summary { cursor: pointer; color: var(--muted); font-size: .84rem; font-weight: 600; }
+details.more summary:hover, .log-panel summary:hover { color: var(--ink); }
+details.more p { font-size: .84rem; color: var(--muted); margin: 6px 0 0; }
+.log-panel .log { margin-top: 8px; }
+#count-panel .facts-row { margin-bottom: 8px; }
+#count-panel .fact b { font-size: 1rem; }
+
+/* The coach's verdict on the move you just made. */
+.coach-msg { font-size: .9rem; padding: 8px 10px 8px 12px; border-left-width: 3px; border-radius: 0 8px 8px 0; }
+.coach-msg.ok { background: color-mix(in oklab, var(--good) 9%, transparent); }
+.coach-msg.bad { background: color-mix(in oklab, var(--bad) 9%, transparent); }
+.coach-tag { text-transform: none; letter-spacing: 0; font-size: .78rem; padding: 0; background: none !important; }
+
+/* Move buttons: the name, then the average result of that move. */
+.actions { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.btn.move { flex-direction: column; justify-content: center; gap: 1px; min-height: 58px; padding: 6px 4px; }
+.btn.move .m-name { display: inline-flex; align-items: center; gap: 6px; }
+.m-ev { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: .78rem; font-weight: 600; }
+.m-ev.pos { color: var(--good); }
+.m-ev.neg { color: var(--bad); }
+.btn.move.rec { box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 60%, transparent); border-color: var(--accent); background: color-mix(in oklab, var(--accent) 10%, var(--panel)); }
+.btn.move.rec .m-name { color: var(--accent); }
+.controls .prompt.play { display: none; }
+
+/* Desktop: the moves stay on screen at the bottom, the read stays beside the table. */
+@media (min-width: 701px) {
+  .dock { position: sticky; bottom: 0; z-index: 4; padding-bottom: 12px; background: linear-gradient(to bottom, transparent, var(--bg) 18px); }
+  .controls { box-shadow: 0 4px 18px rgba(0, 0, 0, .12); }
+  .felt { min-height: 440px; }
+  .seat:not(.you) { --card-w: clamp(34px, 3.6vw, 46px); flex-basis: 130px; }
+  .seat:not(.you) .seat-name { font-size: .82rem; }
+  .seat.you { --card-w: clamp(50px, 6vw, 70px); flex-basis: 200px; }
+  .felt-print .small { opacity: .8; }
+}
+@media (min-width: 981px) {
+  .rail { position: sticky; top: calc(var(--head-h, 64px) + 14px); max-height: calc(100vh - var(--head-h, 64px) - 28px); overflow-y: auto; }
+}
+
+/* Phone: the felt print shrinks to its headline, the strip reads as one sentence,
+   and each move button shows its odds so the sheet is optional. */
+@media (max-width: 700px) {
+  .felt-print .small { display: none; }
+  .strip { font-size: .86rem; }
+  .strip .pick { color: var(--accent); }
+  .strip .s-more { font-size: .8rem; }
+  .actions { gap: 5px; }
+  .actions .btn.move { min-height: 54px; padding: 4px 2px; }
+  .m-ev { font-size: .7rem; }
+  .rail .read { padding: 14px; }
+  .rung { grid-template-columns: 5.6em minmax(30px, 1fr) 4.2em 4.8em; gap: 6px; font-size: .86rem; }
+}
+@media (max-width: 400px) {
+  .m-ev { font-size: .64rem; letter-spacing: -.02em; }
+}

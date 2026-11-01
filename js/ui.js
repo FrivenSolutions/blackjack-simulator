@@ -380,11 +380,17 @@
       const cur = t.current();
       const av = t.available();
       const rec = S.coach === 'hint' ? t.recommend() : null;
+      const o = S.showOdds ? currentOdds() : null;
       const handLabel = (cur.seat.hands.length > 1 ? 'Hand ' + (cur.handIndex + 1) + ': ' : 'Your hand: ') + BJ.describeHand(cur.hand.cards);
+      // Each move button carries its own expected value, so the odds sit where you tap.
       c.innerHTML = '<div class="prompt play">' + esc(handLabel) + ' against the dealer\'s ' + upName(t.upCard.value) + '</div><div class="row actions">' +
-        ACTIONS.map((a) => '<button class="btn' + (rec === a ? ' rec' : '') + '" data-act="' + a + '"' + (av[AVAIL_KEY[a]] ? '' : ' disabled') + '>' +
-          BJ.ACTION_NAMES[a] + ' <kbd>' + (a === 'P' ? 'P' : a) + '</kbd></button>').join('') + '</div>' +
-        (rec ? '<div class="hint">The ring marks the basic strategy move. Turn hints off in Settings to test yourself.</div>' : '');
+        ACTIONS.map((a) => {
+          const ok = av[AVAIL_KEY[a]];
+          const v = o && ok && o[AVAIL_KEY[a]];
+          const ev = v ? '<span class="m-ev ' + (v.ev >= 0 ? 'pos' : 'neg') + '">' + signedPct(v.ev) + '</span>' : '';
+          return '<button class="btn move' + (rec === a ? ' rec' : '') + '" data-act="' + a + '"' + (ok ? '' : ' disabled') +
+            (rec === a ? ' aria-description="Coach\'s pick"' : '') + '><span class="m-name">' + BJ.ACTION_NAMES[a] + ' <kbd>' + a + '</kbd></span>' + ev + '</button>';
+        }).join('') + '</div>';
       c.querySelectorAll('[data-act]').forEach((b) => { b.onclick = () => humanAct(b.dataset.act); });
       return;
     }
@@ -402,17 +408,12 @@
         const r = roundSummary;
         summary = '<div class="prompt">' + (r > 0 ? 'You won ' + money(r) + ' this hand.' : r < 0 ? 'You lost ' + money(-r) + ' this hand.' : 'You broke even this hand.') + '</div>';
       }
-      let countTip = '';
-      if (S.showCount) {
-        const units = BJ.counterUnits(t.shoe.trueCount);
-        countTip = '<div class="hint">Counting tip: at true count ' + t.shoe.trueCount.toFixed(1) + ', a Hi-Lo counter bets ' + units + ' unit' + (units > 1 ? 's' : '') + '.</div>';
-      }
       c.innerHTML = summary + '<div class="row">' +
         CHIPS.map((v) => '<button class="chip c' + v + '" data-chip="' + v + '"' + (bet + v > Math.min(S.maxBet, human.bankroll) ? ' disabled' : '') + ' aria-label="Add $' + v + '">' + v + '</button>').join('') +
         '<div class="bet-display">Bet <b>' + money(bet) + '</b></div>' +
         '<button class="btn" id="clear-bet"' + (bet ? '' : ' disabled') + '>Clear</button>' +
         '<button class="btn primary" id="deal"' + (valid ? '' : ' disabled') + '>Deal <kbd>Enter</kbd></button></div>' +
-        (valid ? '' : '<div class="hint">Place a bet from ' + money(S.minBet) + ' to ' + money(Math.min(S.maxBet, human.bankroll)) + '.</div>') + countTip;
+        (valid ? '' : '<div class="hint">Place a bet from ' + money(S.minBet) + ' to ' + money(Math.min(S.maxBet, human.bankroll)) + '.</div>');
       c.querySelectorAll('[data-chip]').forEach((b) => {
         b.onclick = () => { human.pendingBet += Number(b.dataset.chip); renderAll(); };
       });
@@ -424,7 +425,7 @@
     const who = phase === 'dealer' ? 'The dealer plays' : cur ? cur.seat.name + ' is playing' : 'Dealing';
     // Disabled move buttons keep the dock the same height while others play.
     c.innerHTML = '<div class="prompt">' + esc(who) + '…</div><div class="hint">Watch the cards. Each card that you see changes the count and the odds.</div>' +
-      '<div class="row actions waiting">' + ACTIONS.map((a) => '<button class="btn" disabled>' + BJ.ACTION_NAMES[a] + '</button>').join('') + '</div>';
+      '<div class="row actions waiting">' + ACTIONS.map((a) => '<button class="btn move" disabled><span class="m-name">' + BJ.ACTION_NAMES[a] + '</span></button>').join('') + '</div>';
   }
 
   function currentOdds() {
@@ -448,79 +449,128 @@
       '<span class="ev-val ' + cls + '">' + signedPct(ev) + '</span></div>';
   }
 
-  function renderOdds() {
-    const p = $('odds-panel');
+  // The read: one panel that answers the question of the moment.
+  // Your turn: the coach's pick, every move ranked by expected value, the risks.
+  // Between hands: the result, then what the next hand costs on average.
+  function rung(label, ev, bet, best, pick) {
+    const w = Math.min(Math.abs(ev), 1) * 50;
+    const cls = ev >= 0 ? 'pos' : 'neg';
+    return '<div class="rung' + (best ? ' best' : '') + (pick ? ' pick' : '') + '" role="listitem">' +
+      '<span class="r-name">' + label + '</span>' +
+      '<span class="ev-track"><span class="ev-bar ' + cls + '" style="width:' + w.toFixed(1) + '%"></span></span>' +
+      '<span class="r-ev ' + cls + '">' + signedPct(ev) + '</span>' +
+      '<span class="r-money ' + cls + '">' + signedMoney(Math.round(ev * bet * 100) / 100) + '</span></div>';
+  }
+  const fact = (label, value, cls) => '<div class="fact"><b class="' + (cls || '') + '">' + value + '</b><span>' + label + '</span></div>';
+  const verdict = (move, why, cls) => '<p class="verdict' + (cls ? ' ' + cls : '') + '"><span class="v-move">' + move + '</span>' + (why ? '<span class="v-why">' + why + '</span>' : '') + '</p>';
+
+  function dealerDist(up) {
+    const comp = BJ.freshComposition(S.rules.decks);
+    comp[up]--;
+    return BJ.dealerOutcomes(up, comp, S.rules, up === 1 || up === 10);
+  }
+
+  function renderRead() {
+    const p = $('read');
     const t = table;
-    const edge = BJ.houseEdgeEstimate(S.rules).total;
-    if (!S.showOdds) {
-      p.innerHTML = '<h2>Live odds</h2><p class="note">The odds panel is off. Turn it on in Settings.</p>';
-      return;
-    }
+    const fb = S.coach !== 'off' && coachFeedback ? coachFeedback : '';
+
     if (t.phase === 'insurance' && human.inRound && !human.insuranceDecided) {
       const comp = t.unseenComposition();
       let n = 0;
       for (let r = 1; r <= 10; r++) n += comp[r];
       const pTen = comp[10] / n;
-      p.innerHTML = '<h2>Insurance odds</h2>' +
-        '<p>Insurance wins only if the hole card is a ten-value card. It pays 2 to 1, so it breaks even at 1 in 3 (33.3%).</p>' +
-        '<dl class="facts"><dt>Unseen ten-value cards</dt><dd>' + comp[10] + ' of ' + n + '</dd>' +
-        '<dt>Chance the hole card is a ten</dt><dd>' + pct(pTen) + '</dd>' +
-        '<dt>Average result per $1 of insurance</dt><dd class="' + (pTen > 1 / 3 ? 'pos' : 'neg') + '">' + signedPct(3 * pTen - 1) + '</dd></dl>';
+      const bj = BJ.isNatural(human.hands[0].cards);
+      let html = '<h2 class="read-head">The dealer shows an Ace</h2>';
+      if (S.coach === 'hint') {
+        html += t.shoe.trueCount >= 3
+          ? verdict(bj ? 'Take even money' : 'Take insurance', 'The count is high, so more than 1 in 3 unseen cards are tens.')
+          : verdict(bj ? 'Play it out' : 'No insurance', 'Insurance wins only when the hole card is a ten. It needs that 1 time in 3 to break even, and the shoe gives less.');
+      }
+      if (S.showOdds) {
+        html += '<div class="facts-row">' + fact('Chance of dealer blackjack', pct(pTen)) + fact('Needed to break even', '33.3%') +
+          fact('Result per $1 insured', signedPct(3 * pTen - 1), pTen > 1 / 3 ? 'pos' : 'neg') + '</div>';
+      }
+      p.innerHTML = html;
       return;
     }
-    if (t.phase === 'playing' && isHumanTurn()) {
-      const o = currentOdds();
-      const cur = t.current();
-      const rows = [];
-      const list = allowedOdds(o, t.available());
-      const bestEv = Math.max.apply(null, list.map((x) => x[2].ev));
-      for (const [, label, v] of list) rows.push(evRow(label, v.ev, v.ev === bestEv));
-      const bet = cur.hand.bet;
-      const dl = o.dealer;
-      p.innerHTML = '<h2>Live odds for this hand</h2>' +
-        '<div class="ev-list">' + rows.join('') + '</div>' +
-        '<dl class="facts">' +
-        '<dt>Chance a hit busts you</dt><dd>' + pct(o.hit.bust) + '</dd>' +
-        '<dt>If you stand: win / push / lose</dt><dd>' + pct(o.stand.win, 0) + ' / ' + pct(o.stand.push, 0) + ' / ' + pct(o.stand.lose, 0) + '</dd>' +
-        '<dt>Dealer busts from ' + upName(t.upCard.value) + '</dt><dd>' + pct(dl[5]) + '</dd>' +
-        '<dt>Best move is worth</dt><dd class="' + (bestEv >= 0 ? 'pos' : 'neg') + '">' + signedMoney(Math.round(bestEv * bet * 100) / 100) + ' avg</dd>' +
-        '</dl><p class="note" style="margin-top:8px">Bars show the expected value (EV): your average win or loss per $1 bet if you could replay this exact spot many times. The math uses the real cards left in this shoe.</p>';
-      return;
-    }
-    if (t.dealer.cards.length && t.phase !== 'betting') {
-      const up = t.upCard.value;
-      const comp = BJ.freshComposition(S.rules.decks);
-      comp[up]--;
-      const dist = BJ.dealerOutcomes(up, comp, S.rules, up === 1 || up === 10);
-      p.innerHTML = '<h2>Dealer\'s up card: ' + upName(up) + '</h2>' +
-        '<p>From this card the dealer busts about <b>' + pct(dist[5]) + '</b> of the time. ' +
-        (up >= 2 && up <= 6 ? 'This is a weak card for the dealer. Players stand on more hands and double more often.' : 'This is a strong card for the dealer. Players must take more risk to beat it.') + '</p>' +
-        '<dl class="facts">' + ['17', '18', '19', '20', '21', 'Bust'].map((l, i) => '<dt>Dealer ends on ' + l + '</dt><dd>' + pct(dist[i]) + '</dd>').join('') + '</dl>';
-      return;
-    }
-    p.innerHTML = '<h2>The odds at this table</h2>' +
-      '<p>With these rules the house edge is about <b>' + edge.toFixed(2) + '%</b> if you play perfect basic strategy. That means you lose about ' + money(edge / 100 * (human.pendingBet || 25)) + ' on average for each ' + money(human.pendingBet || 25) + ' hand.</p>' +
-      '<p class="note">With perfect play you still lose about 49% of hands, push about 8.5% and win about 42.5%. Blackjacks paid ' + payoutName(S.rules.blackjackPays) + ', doubles and splits win back most of that gap.</p>';
-  }
 
-  function renderCoach() {
-    const p = $('coach-panel');
-    if (S.coach === 'off') {
-      p.innerHTML = '<h2>Strategy coach</h2><p class="note">The coach is off. Turn it on in Settings.</p>';
+    if (t.phase === 'playing' && isHumanTurn()) {
+      const cur = t.current();
+      const upV = t.upCard.value;
+      const multi = cur.seat.hands.length > 1;
+      let html = fb + '<h2 class="read-head">' + (multi ? 'Hand ' + (cur.handIndex + 1) + ': your ' : 'Your ') +
+        esc(BJ.describeHand(cur.hand.cards)) + ' against the dealer\'s ' + upName(upV) + '</h2>';
+      const rec = S.coach === 'hint' ? t.recommend() : null;
+      if (rec) html += verdict(BJ.ACTION_NAMES[rec], esc(BJ.strategyReason(cur.hand.cards, upV, rec)));
+      else if (S.coach === 'after') html += '<p class="read-note">Make your move. The coach checks it after you act.</p>';
+      if (S.showOdds) {
+        const o = currentOdds();
+        const bet = cur.hand.bet;
+        const list = allowedOdds(o, t.available()).sort((a, b) => b[2].ev - a[2].ev);
+        html += '<div class="ladder" role="list" aria-label="Moves ranked by average result">' +
+          list.map(([code, label, v], i) => rung(label, v.ev, bet, i === 0, code === rec)).join('') + '</div>';
+        if (list.length > 1) {
+          const gap = list[0][2].ev - list[1][2].ev;
+          html += '<p class="read-note">' + (list[0][2].ev < 0 ? 'Every move loses on average here, so pick the one that loses least. ' : '') + list[0][1] + ' beats ' + list[1][1] + ' by ' + pct(gap) + ' of your bet, about ' + money(Math.round(gap * bet * 100) / 100) + ' on this hand.' +
+            (rec && list[0][0] !== rec ? ' With the exact cards left in this shoe, ' + list[0][1] + ' edges out basic strategy here.' : '') + '</p>';
+        }
+        html += '<div class="facts-row">' +
+          fact('Bust if you hit', pct(o.hit.bust, 0), o.hit.bust >= 0.5 ? 'neg' : '') +
+          fact('Dealer busts', pct(o.dealer[5], 0)) +
+          fact('Win if you stand', pct(o.stand.win, 0)) + '</div>' +
+          '<details class="more"><summary>What these numbers mean</summary>' +
+          '<p>Each percentage is the expected value (EV): your average win or loss per $1 bet if you could replay this exact spot many times. The dollar figure applies it to your ' + money(bet) + ' bet. The math uses the real cards left in this shoe.</p>' +
+          '<p>If you stand: win ' + pct(o.stand.win, 0) + ', push ' + pct(o.stand.push, 0) + ', lose ' + pct(o.stand.lose, 0) + '.</p></details>';
+      }
+      p.innerHTML = html;
       return;
     }
-    let html = '<h2>Strategy coach</h2>';
-    if (coachFeedback) html += coachFeedback;
-    if (S.coach === 'hint' && table.phase === 'playing' && isHumanTurn()) {
-      const cur = table.current();
-      const rec = table.recommend();
-      html += '<div class="coach-msg"><strong>Basic strategy: ' + BJ.ACTION_NAMES[rec] + '</strong>' +
-        esc(BJ.strategyReason(cur.hand.cards, table.upCard.value, rec)) + '</div>';
-    } else if (!coachFeedback) {
-      const st = human.stats;
-      html += st.decisions
-        ? '<p>You made the basic strategy move on <b>' + st.correct + ' of ' + st.decisions + '</b> decisions (' + pct(st.correct / st.decisions, 0) + ').</p>'
-        : '<p>Play a hand. The coach checks each move against basic strategy, the move with the best long-run result.</p>';
+
+    if (t.phase === 'betting' || t.phase === 'roundOver') {
+      let html = '';
+      if (t.phase === 'roundOver' && roundSummary !== null) {
+        const r = roundSummary;
+        const st = human.stats;
+        html += verdict(r > 0 ? 'You won ' + money(r) : r < 0 ? 'You lost ' + money(-r) : 'Push',
+          r === 0 ? 'You broke even on this hand.' : r < 0 && fb.includes('coach-msg ok') && !fb.includes('coach-msg bad') ? 'You played it right. The best move still loses often; it wins out over many hands.' : '',
+          r > 0 ? 'won' : r < 0 ? 'lost' : '');
+        html += fb;
+        if (S.coach !== 'off' && st.decisions) {
+          html += '<p class="read-note">You have made the basic strategy move on ' + st.correct + ' of ' + st.decisions + ' decisions (' + pct(st.correct / st.decisions, 0) + ').</p>';
+        }
+      } else {
+        html += '<h2 class="read-head">Place your bet</h2>';
+      }
+      const edge = BJ.houseEdgeEstimate(S.rules).total;
+      const bet = human.pendingBet || S.minBet;
+      html += '<div class="facts-row">' + fact('House edge with perfect play', edge.toFixed(2) + '%') +
+        fact('Average cost of a ' + money(bet) + ' hand', money(Math.round(edge * bet) / 100));
+      if (S.showCount) {
+        const u = BJ.counterUnits(t.shoe.trueCount);
+        html += fact('A counter bets now', u + ' unit' + (u > 1 ? 's' : ''), u > 1 ? 'pos' : '');
+      }
+      html += '</div>';
+      if (!(t.phase === 'roundOver' && roundSummary !== null)) {
+        html += '<p class="read-note">With perfect play you still lose about 49% of hands and win about 42.5%. Blackjacks, doubles and splits win back most of that gap.</p>';
+      }
+      p.innerHTML = html;
+      return;
+    }
+
+    // Someone else is playing, or the dealer is.
+    const cur = t.current();
+    let html = fb + '<h2 class="read-head">' + (t.phase === 'dealer' ? 'The dealer plays' : cur ? esc(cur.seat.name) + ' is playing' : 'Dealing') + '</h2>';
+    if (S.showOdds && t.dealer.cards.length) {
+      const up = t.upCard.value;
+      const dist = dealerDist(up);
+      const shades = [18, 30, 44, 60, 78].map((m) => 'color-mix(in oklab, var(--ink) ' + m + '%, transparent)');
+      html += '<p class="read-note">From a' + (up === 1 || up === 8 ? 'n ' : ' ') + upName(up) + ' the dealer busts <b>' + pct(dist[5], 0) + '</b> of the time. ' +
+        (up >= 2 && up <= 6 ? 'It is a weak card, so players stand on more hands and double more often.' : 'It is a strong card, so players must take more risk to beat it.') + '</p>' +
+        '<div class="dist" role="img" aria-label="Dealer final totals">' + dist.map((x, i) =>
+          '<div style="flex:' + x.toFixed(4) + ';background:' + (i === 5 ? 'var(--good)' : shades[i]) + '" title="' + (i === 5 ? 'Bust' : 17 + i) + ': ' + pct(x) + '"></div>').join('') + '</div>' +
+        '<div class="dist-legend">' + ['17', '18', '19', '20', '21', 'Bust'].map((l, i) =>
+          '<span><i style="background:' + (i === 5 ? 'var(--good)' : shades[i]) + '"></i>' + l + ' ' + pct(dist[i], 0) + '</span>').join('') + '</div>';
     }
     p.innerHTML = html;
   }
@@ -544,12 +594,12 @@
     const shoe = table.shoe;
     const tc = shoe.trueCount;
     const edge = BJ.playerEdgeFromCount(tc, S.rules);
-    let html = '<h2>Card counting trainer (Hi-Lo)</h2>';
+    let html = '<h2>Card count (Hi-Lo)</h2>';
     if (S.showCount) {
-      html += '<div class="count-grid"><div><b>' + (shoe.runningCount > 0 ? '+' : '') + shoe.runningCount + '</b><span>Running count</span></div>' +
-        '<div><b>' + (tc > 0 ? '+' : '') + tc.toFixed(1) + '</b><span>True count</span></div>' +
-        '<div><b class="' + (edge >= 0 ? 'pos' : 'neg') + '">' + signedPct(edge / 100, 1) + '</b><span>Your edge</span></div></div>' +
-        '<p class="note" style="margin-top:8px">2–6 count +1. 7–9 count 0. 10s and Aces count −1. True count = running count ÷ decks left. Each +1 true count gives you about 0.5% more edge.</p>';
+      html += '<div class="facts-row">' + fact('Running count', (shoe.runningCount > 0 ? '+' : '') + shoe.runningCount) +
+        fact('True count', (tc > 0 ? '+' : '') + tc.toFixed(1)) +
+        fact('Your edge', signedPct(edge / 100, 1), edge >= 0 ? 'pos' : 'neg') + '</div>' +
+        '<details class="more"><summary>How the count works</summary><p>2–6 count +1. 7–9 count 0. 10s and Aces count −1. True count = running count ÷ decks left. Each +1 true count gives you about 0.5% more edge.</p></details>';
     } else {
       html += '<p>The count is hidden. Count each card you see, then check your running count.</p>' +
         '<div class="count-quiz"><input id="count-guess" type="number" inputmode="numeric" aria-label="Your running count" placeholder="e.g. -3">' +
@@ -577,52 +627,43 @@
     return '<span class="bad">✗ Basic strategy: ' + BJ.ACTION_NAMES[fb.recommended] + (cost > 0.0005 ? ' (cost ' + pct(cost) + ')' : '') + '.</span>';
   }
 
-  // Phone view: one or two lines of the most useful facts. Tap to open the full panel.
+  // Phone view: one plain sentence about what matters now. Tap it for the full read.
+  // The move buttons already carry each move's odds, so the strip does not repeat them.
   function renderStrip() {
     const t = table;
-    const parts = [];
-    const tc = t.shoe.trueCount;
-    const countPart = S.showCount ? 'True count ' + (tc > 0 ? '+' : '') + tc.toFixed(1) : '';
+    let main = '';
+    const fb = coachShort ? coachShort + ' ' : '';
     if (t.phase === 'insurance' && human.inRound && !human.insuranceDecided) {
-      const comp = t.unseenComposition();
-      let n = 0;
-      for (let r = 1; r <= 10; r++) n += comp[r];
-      const pTen = comp[10] / n;
-      parts.push('<b>Insurance?</b> Costs ' + money(human.hands[0].bet / 2) + ', pays 2 to 1');
-      if (S.showOdds) parts.push('Dealer blackjack chance ' + pct(pTen) + ' · EV ' + signedPct(3 * pTen - 1));
-      parts.push(countPart);
+      const high = t.shoe.trueCount >= 3;
+      main = S.coach === 'hint'
+        ? (high ? 'The count is high: <b>take insurance</b>.' : '<b>Skip insurance.</b> It loses money unless the true count is +3 or more.')
+        : 'Insurance costs ' + money(human.hands[0].bet / 2) + ' and pays 2 to 1.';
     } else if (t.phase === 'playing' && isHumanTurn()) {
-      if (coachShort) parts.push(coachShort);
-      if (S.coach === 'hint') parts.push('Coach: <b>' + BJ.ACTION_NAMES[t.recommend()] + '</b>');
-      if (S.showOdds) {
-        const o = currentOdds();
-        const list = allowedOdds(o, t.available());
-        const best = list.reduce((a, b) => (b[2].ev > a[2].ev ? b : a));
-        parts.push('Best EV: ' + best[1] + ' ' + signedPct(best[2].ev) + (t.available().hit ? ' · Bust if hit ' + pct(o.hit.bust, 0) : ''));
-      }
-      parts.push(countPart);
+      // The reason is too long for two lines, so the strip gives the pick and the main risk; the sheet explains.
+      const risk = S.showOdds ? ' Bust if you hit: <b>' + pct(currentOdds().hit.bust, 0) + '</b>.' : '';
+      main = fb + (S.coach === 'hint' ? 'Coach: <b class="pick">' + BJ.ACTION_NAMES[t.recommend()] + '</b>.' : 'Your move.') + risk;
     } else if (t.phase === 'betting' || t.phase === 'roundOver') {
-      if (human.bankroll < S.minBet) parts.push('<b>Out of chips.</b>');
-      else if (roundSummary !== null) parts.push('<b>' + (roundSummary > 0 ? 'You won ' + money(roundSummary) : roundSummary < 0 ? 'You lost ' + money(-roundSummary) : 'Push: you broke even') + '.</b>');
-      if (coachShort) parts.push(coachShort);
-      parts.push('House edge ' + BJ.houseEdgeEstimate(S.rules).total.toFixed(2) + '%');
-      if (S.showCount) {
-        const u = BJ.counterUnits(tc);
-        parts.push(countPart + ' · Counter bets ' + u + ' unit' + (u > 1 ? 's' : ''));
+      if (human.bankroll < S.minBet) main = '<b>Out of chips.</b>';
+      else if (roundSummary !== null) {
+        const r = roundSummary;
+        main = '<b class="' + (r > 0 ? 'ok' : r < 0 ? 'bad' : '') + '">' + (r > 0 ? 'You won ' + money(r) : r < 0 ? 'You lost ' + money(-r) : 'Push') + '.</b> ' + (coachShort || '');
+      } else {
+        const edge = BJ.houseEdgeEstimate(S.rules).total;
+        main = 'Place your bet. The house keeps about ' + edge.toFixed(2) + '% of each bet on average.';
+      }
+      if (S.showCount && !main.includes('Out of')) {
+        const u = BJ.counterUnits(t.shoe.trueCount);
+        if (u > 1) main += ' Count is high: a counter bets ' + u + ' units.';
       }
     } else {
       const cur = t.current();
-      parts.push(t.phase === 'dealer' ? 'Dealer plays.' : cur ? esc(cur.seat.name) + ' is playing.' : '');
-      if (coachShort) parts.push(coachShort);
-      if (t.dealer.cards.length && S.showOdds) {
+      main = fb + (t.phase === 'dealer' ? 'The dealer plays.' : cur ? esc(cur.seat.name) + ' is playing.' : 'Dealing.');
+      if (S.showOdds && t.dealer.cards.length) {
         const up = t.upCard.value;
-        const comp = BJ.freshComposition(S.rules.decks);
-        comp[up]--;
-        parts.push('Dealer busts from ' + upName(up) + ': ' + pct(BJ.dealerOutcomes(up, comp, S.rules, up === 1 || up === 10)[5], 0));
+        main += ' Dealer busts from ' + upName(up) + ': <b>' + pct(dealerDist(up)[5], 0) + '</b>.';
       }
-      parts.push(countPart);
     }
-    $('strip').innerHTML = '<span class="s-main">' + parts.filter(Boolean).join(' · ') + '</span><span class="s-more">More ▲</span>';
+    $('strip').innerHTML = '<span class="s-main">' + main + '</span><span class="s-more">Details</span>';
   }
 
   function openSheet(open) {
@@ -667,8 +708,7 @@
     renderHeader();
     renderFelt();
     renderControls();
-    renderOdds();
-    renderCoach();
+    renderRead();
     renderCount();
     renderLog();
     renderStrip();
