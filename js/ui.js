@@ -452,8 +452,9 @@
   // The read: one panel that answers the question of the moment.
   // Your turn: the coach's pick, every move ranked by expected value, the risks.
   // Between hands: the result, then what the next hand costs on average.
-  function rung(label, ev, bet, best, pick) {
-    const w = Math.min(Math.abs(ev), 1) * 50;
+  // scale: the EV that fills the bar. It is shared by every move in the list.
+  function rung(label, ev, bet, best, pick, scale) {
+    const w = Math.min(Math.abs(ev) / scale, 1) * 50;
     const cls = ev >= 0 ? 'pos' : 'neg';
     return '<div class="rung' + (best ? ' best' : '') + (pick ? ' pick' : '') + '" role="listitem">' +
       '<span class="r-name">' + label + '</span>' +
@@ -476,20 +477,20 @@
     const fb = S.coach !== 'off' && coachFeedback ? coachFeedback : '';
 
     if (t.phase === 'insurance' && human.inRound && !human.insuranceDecided) {
-      const comp = t.unseenComposition();
-      let n = 0;
-      for (let r = 1; r <= 10; r++) n += comp[r];
-      const pTen = comp[10] / n;
+      const ins = t.insuranceOdds();
       const bj = BJ.isNatural(human.hands[0].cards);
       let html = '<h2 class="read-head">The dealer shows an Ace</h2>';
       if (S.coach === 'hint') {
-        html += t.shoe.trueCount >= 3
-          ? verdict(bj ? 'Take even money' : 'Take insurance', 'The count is high, so more than 1 in 3 unseen cards are tens.')
-          : verdict(bj ? 'Play it out' : 'No insurance', 'Insurance wins only when the hole card is a ten. It needs that 1 time in 3 to break even, and the shoe gives less.');
+        html += ins.good
+          ? verdict(bj ? 'Take even money' : 'Take insurance', 'More than 1 in 3 unseen cards are tens, so this bet wins money on average.')
+          : verdict(bj ? 'Play it out' : 'No insurance', 'Insurance wins only when the hole card is a ten. It needs better than 1 time in 3 to pay off, and this shoe does not give that.');
+        if (S.showCount && (t.shoe.trueCount >= 3) !== ins.good) {
+          html += '<p class="read-note">The +3 count rule says ' + (ins.good ? 'no' : 'yes') + ' here, but it is an estimate. This advice uses the exact cards left.</p>';
+        }
       }
       if (S.showOdds) {
-        html += '<div class="facts-row">' + fact('Chance of dealer blackjack', pct(pTen)) + fact('Needed to break even', '33.3%') +
-          fact('Result per $1 insured', signedPct(3 * pTen - 1), pTen > 1 / 3 ? 'pos' : 'neg') + '</div>';
+        html += '<div class="facts-row">' + fact('Chance of dealer blackjack', pct(ins.pTen)) + fact('Needed to break even', '33.3%') +
+          fact('Result per $1 insured', signedPct(ins.ev), ins.good ? 'pos' : 'neg') + '</div>';
       }
       p.innerHTML = html;
       return;
@@ -508,8 +509,10 @@
         const o = currentOdds();
         const bet = cur.hand.bet;
         const list = allowedOdds(o, t.available()).sort((a, b) => b[2].ev - a[2].ev);
+        // Never below 25%, so a near tie still looks like one.
+        const scale = Math.max(0.25, ...list.map((x) => Math.abs(x[2].ev)));
         html += '<div class="ladder" role="list" aria-label="Moves ranked by average result">' +
-          list.map(([code, label, v], i) => rung(label, v.ev, bet, i === 0, code === rec)).join('') + '</div>';
+          list.map(([code, label, v], i) => rung(label, v.ev, bet, i === 0, code === rec, scale)).join('') + '</div>';
         if (list.length > 1) {
           const gap = list[0][2].ev - list[1][2].ev;
           html += '<p class="read-note">' + (list[0][2].ev < 0 ? 'Every move loses on average here, so pick the one that loses least. ' : '') + list[0][1] + ' beats ' + list[1][1] + ' by ' + pct(gap) + ' of your bet, about ' + money(Math.round(gap * bet * 100) / 100) + ' on this hand.' +
@@ -533,8 +536,12 @@
         const r = roundSummary;
         const st = human.stats;
         html += verdict(r > 0 ? 'You won ' + money(r) : r < 0 ? 'You lost ' + money(-r) : 'Push',
-          r === 0 ? 'You broke even on this hand.' : r < 0 && fb.includes('coach-msg ok') && !fb.includes('coach-msg bad') ? 'You played it right. The best move still loses often; it wins out over many hands.' : '',
+          r === 0 ? 'You broke even on this hand.' : r < 0 && S.coach !== 'off' && human.roundDecisions > 0 && human.roundMistakes === 0 ? 'You played it right. The best move still loses often; it wins out over many hands.' : '',
           r > 0 ? 'won' : r < 0 ? 'lost' : '');
+        // The feedback below covers only the last move, so say when an earlier one went wrong.
+        if (S.coach !== 'off' && human.roundMistakes > 0 && human.roundDecisions > 1) {
+          html += '<p class="read-note"><b>' + mistakesText() + '</b> in ' + human.roundDecisions + ' decisions this hand. Your last one:</p>';
+        }
         html += fb;
         if (S.coach !== 'off' && st.decisions) {
           html += '<p class="read-note">You have made the basic strategy move on ' + st.correct + ' of ' + st.decisions + ' decisions (' + pct(st.correct / st.decisions, 0) + ').</p>';
@@ -627,6 +634,8 @@
     return '<span class="bad">✗ Basic strategy: ' + BJ.ACTION_NAMES[fb.recommended] + (cost > 0.0005 ? ' (cost ' + pct(cost) + ')' : '') + '.</span>';
   }
 
+  const mistakesText = () => human.roundMistakes + (human.roundMistakes === 1 ? ' mistake' : ' mistakes');
+
   // Phone view: one plain sentence about what matters now. Tap it for the full read.
   // The move buttons already carry each move's odds, so the strip does not repeat them.
   function renderStrip() {
@@ -634,9 +643,8 @@
     let main = '';
     const fb = coachShort ? coachShort + ' ' : '';
     if (t.phase === 'insurance' && human.inRound && !human.insuranceDecided) {
-      const high = t.shoe.trueCount >= 3;
       main = S.coach === 'hint'
-        ? (high ? 'The count is high: <b>take insurance</b>.' : '<b>Skip insurance.</b> It loses money unless the true count is +3 or more.')
+        ? (t.insuranceOdds().good ? '<b>Take insurance.</b> More than 1 in 3 unseen cards are tens.' : '<b>Skip insurance.</b> Too few unseen cards are tens.')
         : 'Insurance costs ' + money(human.hands[0].bet / 2) + ' and pays 2 to 1.';
     } else if (t.phase === 'playing' && isHumanTurn()) {
       // The reason is too long for two lines, so the strip gives the pick and the main risk; the sheet explains.
@@ -646,7 +654,8 @@
       if (human.bankroll < S.minBet) main = '<b>Out of chips.</b>';
       else if (roundSummary !== null) {
         const r = roundSummary;
-        main = '<b class="' + (r > 0 ? 'ok' : r < 0 ? 'bad' : '') + '">' + (r > 0 ? 'You won ' + money(r) : r < 0 ? 'You lost ' + money(-r) : 'Push') + '.</b> ' + (coachShort || '');
+        main = '<b class="' + (r > 0 ? 'ok' : r < 0 ? 'bad' : '') + '">' + (r > 0 ? 'You won ' + money(r) : r < 0 ? 'You lost ' + money(-r) : 'Push') + '.</b> ' +
+          (coachShort && human.roundMistakes > 0 && human.roundDecisions > 1 ? '<span class="bad">✗ ' + mistakesText() + ' this hand.</span>' : coachShort || '');
       } else {
         const edge = BJ.houseEdgeEstimate(S.rules).total;
         main = 'Place your bet. The house keeps about ' + edge.toFixed(2) + '% of each bet on average.';
@@ -794,20 +803,20 @@
 
   function humanInsurance(take) {
     if (table.phase !== 'insurance' || human.insuranceDecided) return;
-    const tc = table.shoe.trueCount;
     const idx = table.seats.indexOf(human);
-    table.decideInsurance(idx, take);
+    const ins = table.decideInsurance(idx, take);
+    if (!ins) return;
+    const good = ins.good;
     if (S.coach !== 'off') {
-      const good = tc >= 3;
       coachFeedback = take === good
-        ? '<div class="coach-msg ok"><span class="coach-tag ok">Correct</span><strong>' + (take ? 'Insurance is a good bet at this count.' : 'No insurance.') + '</strong>' +
-          (take ? 'At true count +3 or higher, more than 1 in 3 unseen cards are tens.' : 'Insurance is a side bet that loses money unless the count is high (true count +3 or more).') + '</div>'
-        : '<div class="coach-msg bad"><span class="coach-tag bad">Not basic strategy</span><strong>' + (take ? 'Basic strategy never takes insurance.' : 'A counter takes insurance here.') + '</strong>' +
-          (take ? 'Fewer than 1 in 3 unseen cards are tens, so this bet loses money on average. Even money is the same bet with a different name.' : 'The true count is +3 or higher, so more than 1 in 3 unseen cards are tens.') + '</div>';
+        ? '<div class="coach-msg ok"><span class="coach-tag ok">Correct</span><strong>' + (take ? 'Insurance was a good bet here.' : 'No insurance.') + '</strong>' +
+          (take ? 'More than 1 in 3 unseen cards were tens.' : 'Too few unseen cards were tens, so the bet loses money on average.') + '</div>'
+        : '<div class="coach-msg bad"><span class="coach-tag bad">Not the best choice</span><strong>' + (take ? 'Insurance was a losing bet here.' : 'Insurance was a good bet here.') + '</strong>' +
+          (take ? 'Too few unseen cards were tens, so the bet loses money on average. Even money is the same bet with a different name.' : 'More than 1 in 3 unseen cards were tens, so it wins money on average.') + '</div>';
     }
-    coachShort = S.coach === 'off' ? null : (take === (tc >= 3)
-      ? '<span class="ok">✓ Correct</span> ' + (take ? 'Insurance pays at this count.' : 'No insurance.')
-      : '<span class="bad">✗ ' + (take ? 'Never take insurance without a high count.' : 'A counter takes insurance here.') + '</span>');
+    coachShort = S.coach === 'off' ? null : (take === good
+      ? '<span class="ok">✓ Correct</span> ' + (take ? 'Insurance was a good bet.' : 'No insurance.')
+      : '<span class="bad">✗ ' + (take ? 'Insurance was a losing bet.' : 'Insurance was a good bet.') + '</span>');
     run();
   }
 

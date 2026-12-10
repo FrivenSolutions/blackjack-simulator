@@ -587,16 +587,18 @@ table.strat td.small { font-weight: 400; font-size: .7rem; color: var(--muted); 
 .verdict.lost .v-move { color: var(--bad); }
 .verdict:not(.won):not(.lost) .v-move:only-child { color: var(--ink); }
 
-/* Moves ranked best first. The bar grows right for a gain, left for a loss. */
+/* Moves ranked best first. The bar grows right for a gain, left for a loss.
+   It sits under the numbers, so it gets the full width and they always fit. */
 .ladder { display: flex; flex-direction: column; gap: 2px; }
 .rung {
-  display: grid; grid-template-columns: 6.2em minmax(40px, 1fr) 4.4em 5.2em; gap: 10px; align-items: center;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(5.6em, auto); gap: 5px 10px; align-items: center;
   font-size: .9rem; padding: 5px 8px; border-radius: 6px; color: var(--muted);
 }
 .rung.best { color: var(--ink); background: color-mix(in oklab, var(--line) 45%, transparent); font-weight: 600; }
 .rung .r-name { display: flex; align-items: center; gap: 6px; }
 .rung.pick .r-name::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
-.rung .ev-track { height: 8px; }
+.rung .ev-track { grid-column: 1 / -1; grid-row: 2; height: 6px; }
+.rung .ev-track::after { top: -2px; bottom: -2px; }
 .r-ev, .r-money { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .r-money { font-size: .82rem; }
 .r-ev.pos, .r-money.pos { color: var(--good); }
@@ -658,7 +660,6 @@ details.more p { font-size: .84rem; color: var(--muted); margin: 6px 0 0; }
   .actions .btn.move { min-height: 54px; padding: 4px 2px; }
   .m-ev { font-size: .7rem; }
   .rail .read { padding: 14px; }
-  .rung { grid-template-columns: 5.6em minmax(30px, 1fr) 4.2em 4.8em; gap: 6px; font-size: .86rem; }
 }
 @media (max-width: 400px) {
   .m-ev { font-size: .64rem; letter-spacing: -.02em; }

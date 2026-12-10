@@ -249,3 +249,39 @@ test('the penetration setting works at a full table', () => {
   const avg = dealtAtShuffle.reduce((a, b) => a + b, 0) / dealtAtShuffle.length;
   assert.ok(avg > 0.83, 'shuffles near the cut card, at ' + avg.toFixed(3));
 });
+
+test('insurance scoring follows the exact odds, not the count', () => {
+  // [ranks left in the shoe, running count, is insurance good]: the count points the other way each time.
+  for (const [rest, count, good] of [['10', -50, true], ['5', 50, false]]) {
+    for (const take of [true, false]) {
+      const t = riggedTable(['10', 'A', '8', '9'], R, [{ name: 'You', type: 'human' }]);
+      t.shoe.cards = t.shoe.cards.map((c, i) => (i > 4 ? Object.assign(card(rest), { id: c.id }) : c));
+      t.seats[0].pendingBet = 10;
+      t.startRound();
+      t.shoe.runningCount = count;
+      assert.strictEqual(t.shoe.trueCount >= 3, !good, 'the count disagrees');
+      const odds = t.decideInsurance(0, take);
+      assert.strictEqual(odds.good, good);
+      assert.strictEqual(odds.ev > 0, good);
+      assert.strictEqual(t.seats[0].stats.correct, take === good ? 1 : 0);
+      assert.strictEqual(t.seats[0].roundMistakes, take === good ? 0 : 1);
+      assert.strictEqual(t.decideInsurance(0, take), null);
+    }
+  }
+});
+
+test('an earlier mistake in the hand still counts after a correct last move', () => {
+  // 11 against a 6: hit (basic strategy doubles), reload, then stand on 20.
+  let t = riggedTable(['5', '6', '6', '10', '9'], R, [{ name: 'You', type: 'human' }]);
+  t.seats[0].pendingBet = 10;
+  t.startRound();
+  assert.strictEqual(t.act('H').correct, false);
+  t = BJ.Table.fromSnapshot(JSON.parse(JSON.stringify(t.snapshot())));
+  assert.strictEqual(t.act('S').correct, true);
+  assert.strictEqual(t.seats[0].roundDecisions, 2);
+  assert.strictEqual(t.seats[0].roundMistakes, 1);
+  while (t.phase === 'dealer') t.dealerStep();
+  t.startRound();
+  assert.strictEqual(t.seats[0].roundDecisions, 0);
+  assert.strictEqual(t.seats[0].roundMistakes, 0);
+});

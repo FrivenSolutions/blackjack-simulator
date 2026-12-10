@@ -512,6 +512,8 @@
       roundStart: 0,
       roundBet: 0,
       roundNet: 0,
+      roundDecisions: 0,  // choices made this round, and how many the coach would change
+      roundMistakes: 0,
       inRound: false,
       stats: newStats(),
     };
@@ -609,6 +611,8 @@
         seat.insurance = 0;
         seat.insuranceDecided = true;
         seat.roundNet = 0;
+        seat.roundDecisions = 0;
+        seat.roundMistakes = 0;
         seat.inRound = false;
         let bet = this.betFor(seat);
         if (seat.type === 'bot' && seat.bankroll < bet) {
@@ -673,17 +677,31 @@
       this.emit('info', says(seat, 'takes') + ' insurance for $' + fmt(amount) + '.');
     }
 
+    // Insurance pays 2:1, so it is a good bet only when more than 1 in 3 unseen
+    // cards is a ten. The advice, the odds on screen and the scoring all use this,
+    // so they cannot disagree. True count +3 is the counter's estimate of the same thing.
+    insuranceOdds() {
+      const comp = this.unseenComposition();
+      const n = comp.reduce((a, b) => a + b, 0);
+      const pTen = n > 0 ? comp[10] / n : 0;
+      return { pTen, ev: 3 * pTen - 1, good: 3 * comp[10] > n };
+    }
+
+    // Returns the odds at the moment of the choice, or null if there was no choice to make.
     decideInsurance(seatIndex, take) {
-      if (this.phase !== 'insurance') return;
+      if (this.phase !== 'insurance') return null;
       const seat = this.seats[seatIndex];
-      if (!seat || seat.insuranceDecided) return;
-      // Insurance is a good bet only when more than 1 in 3 unseen cards is a ten (about true count +3).
-      const good = this.shoe.trueCount >= 3;
+      if (!seat || seat.insuranceDecided) return null;
+      const odds = this.insuranceOdds();
+      const good = odds.good;
       seat.stats.decisions++;
+      seat.roundDecisions++;
+      if (take !== good) seat.roundMistakes++;
       if (take === good) seat.stats.correct++;
       else seat.stats.mistakes.push({ hand: 'Insurance', up: 'A', did: take ? 'Took insurance' : 'No insurance', should: good ? 'Take insurance' : 'No insurance' });
       this.applyInsurance(seat, take);
       this.maybeFinishInsurance();
+      return odds;
     }
 
     maybeFinishInsurance() {
@@ -836,6 +854,8 @@
       const rec = this.strategyFor(hand);
       const handText = describeHand(hand.cards);
       seat.stats.decisions++;
+      seat.roundDecisions++;
+      if (rec !== action) seat.roundMistakes++;
       if (rec === action) seat.stats.correct++;
       else if (seat.type === 'human') {
         seat.stats.mistakes.push({ hand: cardsText(hand.cards) + ' (' + handText + ')', up: cardName(this.upCard), did: ACTION_NAMES[action], should: ACTION_NAMES[rec] });
